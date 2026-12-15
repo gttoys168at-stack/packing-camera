@@ -1,0 +1,19 @@
+<!doctype html><html lang="th"><meta charset="utf-8"><title>Packing Camera Bridge</title><style>body{font:16px system-ui;background:#131827;color:white;text-align:center}video{width:95%;max-width:850px}button,select{padding:10px;margin:8px}</style><h2>กล้องแพ็คสินค้า (ทดสอบ)</h2><button id="open">เปิดกล้อง</button><select id="cams"></select><p id="status">รอเชื่อมต่อระบบแพ็ค</p><video autoplay muted playsinline></video><script>
+const nonce=location.hash.slice(1), parentWindow=window.opener, statusEl=document.querySelector('#status'), cams=document.querySelector('#cams');
+let origin, stream, recorder, job;
+function send(type,extra={}){if(origin)parentWindow.postMessage({type,nonce,...extra},origin)}
+function hello(){if(!origin&&parentWindow&&nonce)parentWindow.postMessage({type:'hello',nonce},'*')}
+hello(); const timer=setInterval(hello,1000);
+window.addEventListener('message',e=>{
+ if(e.source!==parentWindow||!/^https:\/\/(?:[a-z0-9-]+-script\.googleusercontent\.com|script\.google\.com)$/.test(e.origin)||e.data?.nonce!==nonce)return;
+ const d=e.data;
+ if(d.type==='connect'){origin=e.origin;clearInterval(timer);statusEl.textContent='เชื่อมต่อแล้ว กรุณาเปิดกล้อง';if(stream)send('ready');return;}
+ if(e.origin!==origin)return;
+ try{
+ if(d.type==='start'){if(!stream||recorder?.state==='recording')throw Error('กล้องไม่พร้อม');const chunks=[];const id=d.id;job=id;recorder=new MediaRecorder(stream,{mimeType:'video/webm'});recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onstop=()=>{const blob=new Blob(chunks,{type:'video/webm'});if(blob.size)send('video',{id,blob});else send('error',{message:'ไฟล์ว่าง'});statusEl.textContent='พร้อมอัด';cams.disabled=false;document.querySelector('#open').disabled=false;};recorder.start();cams.disabled=true;document.querySelector('#open').disabled=true;statusEl.textContent='กำลังอัด';send('started',{id});}
+ if(d.type==='stop'&&d.id===job&&recorder?.state==='recording')recorder.stop();
+ }catch(err){send('error',{message:err.message});}
+});
+async function openCamera(){try{if(recorder?.state==='recording')return;stream?.getTracks().forEach(t=>t.stop());stream=await navigator.mediaDevices.getUserMedia({video:cams.value?{deviceId:{exact:cams.value}}:true,audio:false});document.querySelector('video').srcObject=stream;const selected=stream.getVideoTracks()[0].getSettings().deviceId;cams.replaceChildren();for(const d of await navigator.mediaDevices.enumerateDevices()){if(d.kind==='videoinput')cams.add(new Option(d.label||'Camera',d.deviceId));}cams.value=selected;statusEl.textContent='กล้องพร้อม';send('ready');}catch(e){statusEl.textContent=e.message;send('error',{message:e.message});}}
+document.querySelector('#open').onclick=openCamera;cams.onchange=openCamera;
+</script></html>
