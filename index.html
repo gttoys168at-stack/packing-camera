@@ -2,77 +2,208 @@
 <!DOCTYPE html>
 <html lang="th">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Packing Camera Test</title>
-  <style>
-    body {
-      font-family: Arial, sans-serif;
-      background: #111827;
-      color: white;
-      text-align: center;
-      padding: 20px;
-    }
-    video {
-      width: 100%;
-      max-width: 800px;
-      background: black;
-      border-radius: 12px;
-      margin-top: 20px;
-    }
-    button {
-      padding: 12px 25px;
-      background: #2563eb;
-      color: white;
-      border: none;
-      border-radius: 8px;
-      font-size: 18px;
-      cursor: pointer;
-    }
-    #status {
-      margin: 15px;
-      white-space: pre-wrap;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Packing Camera Recorder</title>
+<style>
+body {
+  font-family: Arial, sans-serif;
+  background: #111827;
+  color: white;
+  text-align: center;
+  padding: 20px;
+}
+video {
+  width: 100%;
+  max-width: 800px;
+  background: black;
+  border-radius: 12px;
+  margin-top: 15px;
+}
+button {
+  padding: 12px 20px;
+  border: none;
+  border-radius: 8px;
+  color: white;
+  font-size: 16px;
+  cursor: pointer;
+  margin: 5px;
+}
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.blue { background: #2563eb; }
+.green { background: #16a34a; }
+.red { background: #dc2626; }
+.gray { background: #475569; }
+#status { margin: 15px; }
+#timer { font-size: 28px; margin: 10px; }
+</style>
 </head>
 <body>
 
-  <h1>Packing Camera Test</h1>
-  <button onclick="startCamera()">เปิดกล้อง</button>
-  <div id="status">รอเปิดกล้อง...</div>
+<h1>Packing Camera Recorder</h1>
 
-  <video id="camera" autoplay playsinline muted></video>
+<button class="blue" id="open" onclick="openCamera()">
+เปิดกล้อง
+</button>
 
-  <script>
-    let stream;
+<button class="green" id="start" onclick="startRecording()" disabled>
+เริ่มอัดวิดีโอ
+</button>
 
-    async function startCamera() {
-      const status = document.getElementById('status');
+<button class="red" id="stop" onclick="stopRecording()" disabled>
+หยุดอัดวิดีโอ
+</button>
 
-      try {
-        if (stream) {
-          stream.getTracks().forEach(t => t.stop());
-        }
+<button class="gray" id="download" onclick="downloadVideo()" disabled>
+ดาวน์โหลดวิดีโอ
+</button>
 
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            width: { ideal: 1280 },
-            height: { ideal: 720 }
-          },
-          audio: false
-        });
+<div id="status">รอเปิดกล้อง...</div>
+<div id="timer">00:00</div>
 
-        document.getElementById('camera').srcObject = stream;
-        status.style.color = '#4ade80';
-        status.textContent = 'เปิดกล้องสำเร็จ';
+<video id="camera" autoplay playsinline muted></video>
 
-      } catch (error) {
-        status.style.color = '#f87171';
-        status.textContent =
-          error.name + ': ' + error.message;
-      }
+<script>
+let stream;
+let recorder;
+let chunks = [];
+let videoBlob;
+let timer;
+let startedAt;
+
+const $ = id => document.getElementById(id);
+
+function status(message, color = 'white') {
+  $('status').textContent = message;
+  $('status').style.color = color;
+}
+
+async function openCamera() {
+  $('open').disabled = true;
+  $('start').disabled = true;
+
+  try {
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
     }
-  </script>
+
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
+        frameRate: { ideal: 30 }
+      },
+      audio: false
+    });
+
+    $('camera').srcObject = stream;
+    $('start').disabled = false;
+    status('เปิดกล้องสำเร็จ', '#4ade80');
+
+  } catch (e) {
+    status(e.name + ': ' + e.message, '#f87171');
+  } finally {
+    $('open').disabled = false;
+  }
+}
+
+function startRecording() {
+  if (!stream || !stream.active) return;
+
+  chunks = [];
+  videoBlob = null;
+
+  try {
+    const options = {
+      videoBitsPerSecond: 1500000
+    };
+
+    if (MediaRecorder.isTypeSupported('video/webm;codecs=vp8')) {
+      options.mimeType = 'video/webm;codecs=vp8';
+    } else if (MediaRecorder.isTypeSupported('video/webm')) {
+      options.mimeType = 'video/webm';
+    } else {
+      throw new Error('เบราว์เซอร์ไม่รองรับ WebM');
+    }
+
+    recorder = new MediaRecorder(stream, options);
+
+    recorder.ondataavailable = e => {
+      if (e.data.size > 0) chunks.push(e.data);
+    };
+
+    recorder.onerror = e => {
+      clearInterval(timer);
+      $('open').disabled = false;
+      $('start').disabled = false;
+      $('stop').disabled = true;
+      status('บันทึกผิดพลาด: ' + (e.error?.message || 'Unknown error'), '#f87171');
+    };
+
+    recorder.onstop = () => {
+      clearInterval(timer);
+
+      videoBlob = new Blob(chunks, {
+        type: recorder.mimeType
+      });
+
+      const mb = (videoBlob.size / 1024 / 1024).toFixed(2);
+
+      status('บันทึกสำเร็จ | ขนาด ' + mb + ' MB', '#4ade80');
+
+      $('open').disabled = false;
+      $('start').disabled = false;
+      $('stop').disabled = true;
+      $('download').disabled = videoBlob.size === 0;
+    };
+
+    recorder.start(1000);
+
+    $('open').disabled = true;
+    $('start').disabled = true;
+    $('stop').disabled = false;
+    $('download').disabled = true;
+
+    status('🔴 กำลังบันทึกวิดีโอ', '#f87171');
+
+    startedAt = Date.now();
+    $('timer').textContent = '00:00';
+
+    timer = setInterval(() => {
+      const seconds = Math.floor((Date.now() - startedAt) / 1000);
+      const m = String(Math.floor(seconds / 60)).padStart(2, '0');
+      const s = String(seconds % 60).padStart(2, '0');
+      $('timer').textContent = m + ':' + s;
+    }, 250);
+
+  } catch (e) {
+    status('เริ่มบันทึกไม่ได้: ' + e.message, '#f87171');
+  }
+}
+
+function stopRecording() {
+  if (recorder && recorder.state === 'recording') {
+    $('stop').disabled = true;
+    recorder.stop();
+  }
+}
+
+function downloadVideo() {
+  if (!videoBlob || !videoBlob.size) return;
+
+  const url = URL.createObjectURL(videoBlob);
+  const a = document.createElement('a');
+
+  a.href = url;
+  a.download = 'packing-test-' + Date.now() + '.webm';
+  a.click();
+
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+</script>
 
 </body>
 </html>
